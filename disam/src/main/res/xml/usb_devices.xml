@@ -1,0 +1,6 @@
+<resources>
+    <!-- Samsung phone and standard AOA accessory mode only. -->
+    <usb-device vendor-id="1256" />
+    <usb-device vendor-id="6353" product-id="11520" />
+    <usb-device vendor-id="6353" product-id="11521" />
+</resources>

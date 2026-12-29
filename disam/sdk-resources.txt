@@ -1,0 +1,1 @@
+com.disam.app:drawable/ucar = 0x7f0700a8

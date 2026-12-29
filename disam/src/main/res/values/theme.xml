@@ -1,0 +1,11 @@
+<resources>
+    <string name="app_name" translatable="false">DiSam</string>
+    <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowBackground">#09121D</item>
+        <item name="android:colorAccent">#67E5C6</item>
+        <item name="android:navigationBarColor">#09121D</item>
+        <item name="android:statusBarColor">#09121D</item>
+        <item name="android:windowNoTitle">true</item>
+    </style>
+</resources>

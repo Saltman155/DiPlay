@@ -1,5 +1,7 @@
 # DiPlay
 
+> **[DiSam 三星车联车机端](disam/README.md)** 是此分支新增的独立 ICCOA 接收端，下方原版 DiPlay 仍用于 CarPlay。
+
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [Français](README.fr.md)
 
 为兼容的比亚迪安卓车机提供有线及无线 CarPlay，采用 DiAuto 风格界面。

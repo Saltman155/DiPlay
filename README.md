@@ -1,5 +1,7 @@
 # DiPlay
 
+> **[DiSam for Samsung CarLink](disam/README.md)** — This branch adds a separate ICCOA receiver for BYD head units. The DiPlay builds below continue to target CarPlay.
+
 [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [Français](README.fr.md)
 
 **CarPlay for compatible BYD Android head units.** Wired and wireless, with the familiar DiAuto interface. Independent app: `com.shihab.diplay`.
