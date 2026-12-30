@@ -38,12 +38,13 @@ val prepareInputs by tasks.registering(Sync::class) {
 android {
     namespace = "com.disam.app"
     compileSdk = 36
+    buildFeatures.buildConfig = true
     defaultConfig {
         applicationId = "com.disam.app"
         minSdk = 26
         targetSdk = 33
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.1.1"
     }
     sourceSets.getByName("main") {
         java.srcDir(generated.map { it.dir("java") })
@@ -61,6 +62,8 @@ android {
         // Sign once, after the SDK DEX is present and the complete ZIP is aligned.
         signingConfig = null
     }
+    // Keep the vendor input byte-identical until the known-ELF check in package_sdk.py.
+    packaging.jniLibs.keepDebugSymbols += "**/*.so"
     packaging.jniLibs.useLegacyPackaging = true
     androidResources.additionalParameters += listOf("--stable-ids", file("sdk-resources.txt").absolutePath)
     testOptions.unitTests.isIncludeAndroidResources = true
@@ -88,6 +91,6 @@ val releaseSigningDirectory = providers.environmentVariable("DISAM_SIGNING_DIR")
 tasks.register<Exec>("disamApk") {
     dependsOn("assembleRelease")
     environment("DISAM_SIGNING_DIR", releaseSigningDirectory.orElse("").get())
-    commandLine("python3", "package_sdk.py", sdkDex.absolutePath,
+    commandLine("python3", "-B", "package_sdk.py", sdkDex.absolutePath,
         android.sdkDirectory.absolutePath, android.buildToolsVersion, android.defaultConfig.versionName)
 }

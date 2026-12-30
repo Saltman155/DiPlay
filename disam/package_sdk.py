@@ -1,4 +1,4 @@
-"""Sign the DiSam release APK using an authorized, unmodified ICCOA SDK."""
+"""Sign the DiSam release APK using the original ICCOA SDK DEX and verified native libraries."""
 import hashlib
 import os
 from pathlib import Path
@@ -7,6 +7,8 @@ import subprocess
 import sys
 import tempfile
 import zipfile
+
+from native_libs import native_input, validate_library
 
 EXPECTED = '22db1a2fc8fb168938ad6ba10e5de99258f128664eeb47b675eac8b2148f7236'
 
@@ -52,7 +54,10 @@ def package(dex_path, android, build_tools, version):
                 match = re.fullmatch(r'classes(\d*)\.dex', name)
                 if match:
                     classes.append(int(match[1] or '1'))
-                dest.writestr(item, src.read(item))
+                data = src.read(item)
+                if name.startswith('lib/') and name.endswith('.so'):
+                    data = native_input(name, data)
+                dest.writestr(item, data)
             if not classes or sorted(classes) != list(range(1, max(classes) + 1)):
                 raise ValueError('Non-contiguous DEX files')
             extra = f'classes{max(classes)+1}.dex'
@@ -65,6 +70,9 @@ def package(dex_path, android, build_tools, version):
         with zipfile.ZipFile(signed) as apk:
             if apk.testzip() or apk.read(extra) != sdk:
                 raise ValueError('Invalid SDK package')
+            for name in apk.namelist():
+                if name.startswith('lib/') and name.endswith('.so'):
+                    validate_library(name, apk.read(name))
             for abi in ('arm64-v8a', 'armeabi-v7a'):
                 for lib in ('libovmsink.so', 'libusbio.so'):
                     apk.getinfo(f'lib/{abi}/{lib}')

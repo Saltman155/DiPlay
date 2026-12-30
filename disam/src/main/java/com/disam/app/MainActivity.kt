@@ -64,7 +64,14 @@ internal class MainActivity : Activity(), LinkListener, TextureView.SurfaceTextu
 
     private val events = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            if (intent.action == SessionService.STOP) link.stop() else link.usbChanged(intent)
+            when (intent.action) {
+                SessionService.STOP -> link.stop()
+                SessionService.FAILED -> {
+                    link.stop()
+                    status("前台服务不可用，请查看诊断")
+                }
+                else -> link.usbChanged(intent)
+            }
         }
     }
 
@@ -81,6 +88,8 @@ internal class MainActivity : Activity(), LinkListener, TextureView.SurfaceTextu
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        CrashJournal.install(applicationContext)
+        if (CrashJournal.previous() != null) message = "上次连接有记录，点「诊断」查看"
         mode = if (intent.action == UsbManager.ACTION_USB_DEVICE_ATTACHED) "usb"
             else prefs.getString("mode", "p2p") ?: "p2p"
         stage = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
@@ -108,6 +117,7 @@ internal class MainActivity : Activity(), LinkListener, TextureView.SurfaceTextu
         setContentView(stage)
         ContextCompat.registerReceiver(this, events, IntentFilter().apply {
             addAction(SessionService.STOP)
+            addAction(SessionService.FAILED)
             addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
             addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
         }, ContextCompat.RECEIVER_NOT_EXPORTED)
@@ -153,14 +163,32 @@ internal class MainActivity : Activity(), LinkListener, TextureView.SurfaceTextu
         when {
             casting -> showHome(false)
             running -> link.stop()
-            !pendingPermission -> {
+            !pendingPermission -> startChecked {
+                CrashJournal.mark("start")
                 val needed = (permissions(mode) + if (prefs.enabled(Option.MIC)) listOf(permission.RECORD_AUDIO)
                     else emptyList()).filterNot(::granted)
                 if (needed.isEmpty()) prepare() else {
+                    CrashJournal.mark("permissions")
                     pendingPermission = true
                     requestPermissions(needed.toTypedArray(), 100)
                 }
             }
+        }
+    }
+
+    private inline fun startChecked(block: () -> Unit) {
+        try {
+            block()
+        } catch (e: RuntimeException) {
+            pendingPermission = false
+            CrashJournal.record(e)
+            if (running) {
+                link.stop()
+                if (running) ended()
+            }
+            status("车机启动失败（${e.javaClass.simpleName}），请查看诊断")
+        } finally {
+            if (!running && !pendingPermission) CrashJournal.clearStage()
         }
     }
 
@@ -170,13 +198,18 @@ internal class MainActivity : Activity(), LinkListener, TextureView.SurfaceTextu
         super.onRequestPermissionsResult(code, names, result)
         if (code != 100 || !pendingPermission) return
         pendingPermission = false
-        if (result.isEmpty()) return
+        if (result.isEmpty()) {
+            CrashJournal.clearStage()
+            status("已取消授权")
+            return
+        }
         if (!permissions(mode).all(::granted)) {
+            CrashJournal.clearStage()
             status(if (Build.VERSION.SDK_INT >= 33) "请在应用权限中允许使用附近的设备"
                 else "请允许无线发现所需的定位和蓝牙权限")
             return
         }
-        prepare()
+        startChecked { prepare() }
     }
 
     @SuppressLint("MissingPermission") // Verified at entry and again after the Android grant dialog.
@@ -187,18 +220,18 @@ internal class MainActivity : Activity(), LinkListener, TextureView.SurfaceTextu
                 status("缺少附近设备权限，请检查应用权限后重试")
                 return
             }
+            CrashJournal.mark("bluetooth")
             val adapter = getSystemService(BluetoothManager::class.java)?.adapter
-            if (adapter == null || !runCatching { adapter.isEnabled }.getOrDefault(false)) {
+            if (adapter == null || !adapter.isEnabled) {
                 status("请先开启车机蓝牙")
                 return
             }
-            val ble = runCatching {
-                adapter.bluetoothLeAdvertiser != null && adapter.bluetoothLeScanner != null
-            }.getOrDefault(false)
+            val ble = adapter.bluetoothLeAdvertiser != null && adapter.bluetoothLeScanner != null
             if (!ble) {
                 status("车机蓝牙广播或扫描不可用，请检查蓝牙设置或改用 USB")
                 return
             }
+            CrashJournal.mark("wifi")
             if (mode == "p2p" && getSystemService(WifiP2pManager::class.java) == null) {
                 status("车机未提供 Wi-Fi 直连服务，请选择车机热点或 USB")
                 return
@@ -208,7 +241,12 @@ internal class MainActivity : Activity(), LinkListener, TextureView.SurfaceTextu
                 return
             }
         }
-        if (mode == "ap") dialogs.hotspot(::begin) else begin("", "")
+        if (mode == "ap") {
+            CrashJournal.mark("hotspot")
+            dialogs.hotspot { name, password ->
+                startChecked { begin(name, password) }
+            }
+        } else begin("", "")
     }
 
     private fun fps() = if (prefs.enabled(Option.FAST)) 60 else 30
@@ -221,7 +259,8 @@ internal class MainActivity : Activity(), LinkListener, TextureView.SurfaceTextu
         hud = prefs.enabled(Option.GUIDANCE)
         val config = LinkOptions(mode, targetFps, w, h, resources.displayMetrics.densityDpi,
             prefs.enabled(Option.BAND), prefs.enabled(Option.HEVC), prefs.enabled(Option.BEACON), ssid, password, mic)
-        if (runCatching { startForegroundService(Intent(this, SessionService::class.java)) }.isFailure) {
+        CrashJournal.mark("foreground")
+        if (startForegroundService(Intent(this, SessionService::class.java)) == null) {
             status("车机未允许启动前台连接服务")
             return
         }
@@ -262,10 +301,16 @@ internal class MainActivity : Activity(), LinkListener, TextureView.SurfaceTextu
 
     private fun report() {
         dialogs.report(buildString {
-            appendLine("DiSam 0.1.0   ·   Android ${Build.VERSION.RELEASE}")
+            val bits = if (android.os.Process.is64Bit()) "64" else "32"
+            appendLine("DiSam ${BuildConfig.VERSION_NAME}   ·   Android ${Build.VERSION.RELEASE}   ·   $bits 位进程")
+            CrashJournal.previous()?.let {
+                appendLine(it)
+                appendLine()
+            }
             appendLine("ICCOA   $DISCOVERY_MODEL   ·   $mode")
             appendLine(message)
-            appendLine("请求 ${if (running) targetFps else fps()} fps   ·   ${sourceW}×$sourceH")
+            val size = if (sourceW > 0 && sourceH > 0) "${sourceW}×$sourceH" else "尺寸待确认"
+            appendLine("请求 ${if (running) targetFps else fps()} fps   ·   $size")
             appendLine("画面 ${frames?.let { "$it fps" } ?: "待测"}   ·   音乐 $musicFormat")
             appendLine(guidance.availability())
             appendLine()
@@ -274,11 +319,13 @@ internal class MainActivity : Activity(), LinkListener, TextureView.SurfaceTextu
     }
 
     override fun pairing(pin: String) {
+        if (pin.isNotEmpty()) CrashJournal.mark("pairing")
         this.pin = pin
         refresh()
     }
 
     override fun connected(value: Boolean) {
+        if (value) CrashJournal.mark("connected")
         connected = value
         media.setActive(value)
         probe?.close()
@@ -311,6 +358,7 @@ internal class MainActivity : Activity(), LinkListener, TextureView.SurfaceTextu
         stage.removeCallbacks(sample)
         frames = null
         if (value) {
+            CrashJournal.mark("projecting")
             meter.reset()
             stage.postDelayed(sample, 2_000)
         }
@@ -321,7 +369,8 @@ internal class MainActivity : Activity(), LinkListener, TextureView.SurfaceTextu
         running = false
         connected(false)
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        stopService(Intent(this, SessionService::class.java))
+        runCatching { stopService(Intent(this, SessionService::class.java)) }
+        CrashJournal.clearStage()
         refresh()
     }
 
@@ -396,7 +445,8 @@ internal class MainActivity : Activity(), LinkListener, TextureView.SurfaceTextu
         media.close()
         surface?.release()
         surface = null
-        stopService(Intent(this, SessionService::class.java))
+        runCatching { stopService(Intent(this, SessionService::class.java)) }
+        CrashJournal.clearStage()
         super.onDestroy()
     }
 

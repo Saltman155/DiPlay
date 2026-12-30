@@ -10,6 +10,7 @@ import android.os.Looper
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.Surface
+import com.disam.app.CrashJournal
 import com.disam.app.LinkListener
 import com.disam.app.LinkOptions
 import com.disam.app.NavData
@@ -32,7 +33,7 @@ class SamLink(context: Context, private val listener: LinkListener) {
     private val main = Handler(Looper.getMainLooper())
     private val carId by lazy { persistentCarId(app) }
     private val fallback = FallbackBle(app) { listener.log(it) }
-    private var current: Session? = null
+    @Volatile private var current: Session? = null
     private var closed = false
     private var output: Surface? = null
     private var viewWidth = 0
@@ -67,6 +68,7 @@ class SamLink(context: Context, private val listener: LinkListener) {
     fun stop() {
         if (closed) return
         val wasRunning = current != null
+        if (wasRunning) CrashJournal.mark("stop")
         stopSession()
         listener.status("已断开")
         if (wasRunning) listener.ended()
@@ -191,8 +193,16 @@ class SamLink(context: Context, private val listener: LinkListener) {
                 if (!ready) fail("车联服务初始化超时，请检查车机兼容性后重试")
             }
             lifecycle.execute {
+                if (current !== this) return@execute
                 try {
+                    // ShareLinkService binds AOA even for P2P and AP. Load under
+                    // our exception boundary before Android dispatches onBind.
+                    prepareLibraries { Class.forName(it, true, app.classLoader) }
+                    if (current !== this) return@execute
+                    CrashJournal.mark("config")
                     val config = options.asSdkConfig(app, carId)
+                    if (current !== this) return@execute
+                    CrashJournal.mark("init")
                     adapter = UCarAdapter.getInstance()
                     // A phone can already be plugged in when the SDK binds its services.
                     adapter.registerCarConnectListener(this)
@@ -201,7 +211,11 @@ class SamLink(context: Context, private val listener: LinkListener) {
                         post { fail("车联服务无法启动") }
                     }
                 } catch (error: Throwable) {
-                    post { fail("启动失败（${error.javaClass.simpleName}）") }
+                    post {
+                        CrashJournal.record(error)
+                        val reason = if (error is LinkageError) "车机组件加载失败" else "启动失败"
+                        fail("$reason（${error.javaClass.simpleName}），请查看诊断")
+                    }
                 }
             }
         }
@@ -214,6 +228,7 @@ class SamLink(context: Context, private val listener: LinkListener) {
                 // deInit completed late and cleared the adapter's shared listener collections.
                 adapter.registerCarConnectListener(this)
                 adapter.registerPhoneDataListener(this)
+                CrashJournal.mark("ready")
                 ready = true
                 listener.log("ICCOA 请求 ${options.width}×${options.height} @ ${if (options.fps == 30) 30 else 60} fps")
                 signals.size(options.width, options.height, initial = true)
@@ -226,6 +241,7 @@ class SamLink(context: Context, private val listener: LinkListener) {
                     advertise()
                 }
             } catch (error: Throwable) {
+                CrashJournal.record(error)
                 fail("启动连接失败（${error.javaClass.simpleName}）")
             }
         }
@@ -233,20 +249,29 @@ class SamLink(context: Context, private val listener: LinkListener) {
         fun scanUsb() {
             if (!ready || connected) return
             runCatching {
+                CrashJournal.mark("usb")
                 if (!access.check()) {
                     listener.status("请在车机上确认手机 USB 使用权限")
                     return
                 }
                 adapter.enableUsbDeviceDetection(true)
                 listener.status("等待手机通过 USB 连接")
-            }.onFailure { fail("USB 检测不可用，请检查数据接口和系统授权") }
+            }.onFailure {
+                CrashJournal.record(it)
+                fail("USB 检测不可用，请检查数据接口和系统授权")
+            }
         }
 
         private fun advertise() {
             if (!ready || connected || usb) return
+            CrashJournal.mark("advertise")
             val id = ++broadcast
             if (options.fallbackBle) fallback.prepare()
-            val accepted = runCatching { adapter.startAdvertise() }.getOrDefault(false)
+            val accepted = runCatching { adapter.startAdvertise() }.getOrElse {
+                CrashJournal.record(it)
+                fail("无线发现启动失败，请查看诊断")
+                return
+            }
             if (!accepted) {
                 retry("无线发现未启动")
                 return
@@ -316,6 +341,7 @@ class SamLink(context: Context, private val listener: LinkListener) {
         fun render() {
             val surface = output ?: return
             if (!ready || !connected || casting || !surface.isValid || viewWidth < 1 || viewHeight < 1) return
+            CrashJournal.mark("cast")
             val bound = signals.beginSurface()
             boundEpoch = bound
             if (Build.VERSION.SDK_INT >= 30) {
@@ -416,4 +442,12 @@ class SamLink(context: Context, private val listener: LinkListener) {
         override fun onPOIReceived(id: String?, address: UCarCommon.POIAddress?) = Unit
         override fun onPhoneStateInfoReceived(id: String?, info: UCarCommon.PhoneStateInfo?) = Unit
     }
+}
+
+/** Initialize each SDK loader exactly as its service would, on the serialized link worker. */
+internal fun prepareLibraries(load: (String) -> Unit) {
+    CrashJournal.mark("usbLibrary")
+    load("com.ucar.connect.aoa.UsbNative")
+    CrashJournal.mark("videoLibrary")
+    load("com.ucarsink.sink.natives.SinkNative")
 }

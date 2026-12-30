@@ -1,4 +1,4 @@
-# DiSam 0.1.0
+# DiSam 0.1.1
 
 DiSam 是面向比亚迪安卓车机的三星车联 ICCOA 接收端测试版。手机端以 Galaxy S24 Ultra 上原签名的三星车联 3.1.04.10 为适配目标。车机需支持安装第三方 APK，系统为 Android 8.0 或以上，处理器为 ARM 或 ARM64。应用包名为 `com.disam.app`，可和 DiPlay 并存。
 
@@ -7,6 +7,12 @@ DiSam 是面向比亚迪安卓车机的三星车联 ICCOA 接收端测试版。�
 [小屏大字体](docs/compact.png) · [宽屏大字体](docs/full.png) · [阿拉伯语系统的从右向左布局](docs/rtl.png)
 
 以上为 Android 视图测试生成的界面预览。
+
+## 从 0.1.0 升级
+
+使用相同签名的 0.1.1 可直接覆盖安装。无线直连、车机热点和 USB 共用的 SDK 服务在启动时都会加载 USB 库。0.1.0 的 ARM64 USB 库节头表未按 Android 10 加载器要求对齐，可能导致三种模式都在开始连接时闪退。0.1.1 修正了该文件的元数据，在绑定服务前检查加载结果，并在加载失败时显示提示。
+
+如果仍然退出，重新打开 DiSam，先点右上角「诊断」，拍下第一屏再重试。这里显示进程位数、最近的异常类型和调用位置。若系统直接结束进程，可能只留下最后一个连接步骤，该步骤不能单独证明崩溃原因。诊断记录只保存在车机本地。
 
 ## 停车后首次连接
 
@@ -33,13 +39,14 @@ ICCOA 服务、发现、配对、音视频编解码和触控通道由本地原�
 
 ## 从源码构建
 
-此目录是独立的 Gradle 项目。需要 JDK 17、Android SDK 36、Python 3 及获准使用的 ICCOA SDK 输入。源码以 [DiPlay](../) 为基础，参考 [QPlay 的 ICCOA 接收端](https://github.com/Saltman155/QPlay/tree/a1f7d9331afacd566e4f74d5fa46aeaeebb2ef9c)。开源部分遵循[仓库许可](../LICENSE)，外部 SDK 与相关文件的权利归各自持有人。请确认授权后使用和分发。
+此目录是独立的 Gradle 项目。需要 JDK 17、Android SDK 36、Python 3.9 或更高版本及获准使用的 ICCOA SDK 输入。源码以 [DiPlay](../) 为基础，参考 [QPlay 的 ICCOA 接收端](https://github.com/Saltman155/QPlay/tree/a1f7d9331afacd566e4f74d5fa46aeaeebb2ef9c)。开源部分遵循[仓库许可](../LICENSE)，外部 SDK 与相关文件的权利归各自持有人。请确认授权后使用和分发。
 
 将 `QPLAY_HOME` 指向与上面版本相同的本地 QPlay 仓库，默认查找与 DiPlay 并列的 QPlay 目录。构建读取 `source/app` 下的编译桩、原始 SDK DEX、配套资源和动态库。SDK 文件与签名材料不进入此仓库。
 
 ```sh
 cd disam
 export QPLAY_HOME=/path/to/QPlay
+python3 -B -m unittest -v test_native_libs.py
 ./gradlew testDebugUnitTest
 ```
 
@@ -55,4 +62,6 @@ keytool -genkeypair -storetype PKCS12 -keystore "$DISAM_SIGNING_DIR/disam.p12" \
 ./gradlew disamApk
 ```
 
-安装 `build/outputs/disam/DiSam-0.1.0.apk`。普通 assemble 产物缺少 SDK。`disamApk` 校验 SDK 哈希，合入原始 DEX，再对齐、签名并验证 APK。目录权限要求 0700，密钥与口令文件要求 0600。
+安装 `build/outputs/disam/DiSam-0.1.1.apk`。普通 assemble 产物缺少 SDK。`disamApk` 校验 SDK 哈希，合入原始 DEX，再对齐、签名并验证 APK。目录权限要求 0700，密钥与口令文件要求 0600。
+
+打包脚本只对匹配已知 SHA-256 的 ARM64 `libusbio.so` 修正节头表对齐及两个非加载节的文件偏移，保留原有可执行代码。签名前后均检查两种架构的 ELF 表范围及对齐，规则参考 [Android 10 的 ReadSectionHeaders](https://android.googlesource.com/platform/bionic/+/refs/tags/android-10.0.0_r1/linker/linker_phdr.cpp#342)。

@@ -6,6 +6,7 @@ import android.content.ContextWrapper
 import android.content.Intent
 import android.util.AtomicFile
 import android.util.Base64
+import com.disam.app.CrashJournal
 import com.disam.app.LinkOptions
 import com.ucar.vehiclesdk.UCarCommon
 import com.ucar.vehiclesdk.UCarConfig
@@ -24,6 +25,7 @@ internal class DiscoveryContext(app: Context) : ContextWrapper(app) {
             service.action != "" || !service.hasExtra("mod_id")
         ) return super.startService(service)
         // Keep the original service binding, car ID and pairing exchange owned by the SDK.
+        CrashJournal.mark("binding")
         val display = Intent(service)
             .putExtra("car_short_name", DISCOVERY_NAME)
             .putExtra("car_name", DISCOVERY_NAME)
