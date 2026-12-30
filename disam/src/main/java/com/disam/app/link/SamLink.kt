@@ -7,6 +7,7 @@ import android.hardware.usb.UsbManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.Surface
@@ -33,6 +34,8 @@ class SamLink(context: Context, private val listener: LinkListener) {
     private val main = Handler(Looper.getMainLooper())
     private val carId by lazy { persistentCarId(app) }
     private val fallback = FallbackBle(app) { listener.log(it) }
+    private val traces = TraceBook()
+    fun failureReport(): String? = traces.report()
     @Volatile private var current: Session? = null
     private var closed = false
     private var output: Surface? = null
@@ -60,7 +63,7 @@ class SamLink(context: Context, private val listener: LinkListener) {
         }
         stopSession()
         listener.status("正在启动三星车联接收服务")
-        val session = Session(options)
+        val session = Session(options, traces.begin(options))
         current = session
         session.begin()
     }
@@ -165,7 +168,7 @@ class SamLink(context: Context, private val listener: LinkListener) {
         }
     }
 
-    private inner class Session(val options: LinkOptions) :
+    private inner class Session(val options: LinkOptions, val trace: LinkTrace) :
         ICarInitCallback, ICarConnectListener, IPhoneDataListener {
         val usb = options.transport == "usb"
         lateinit var adapter: UCarAdapter
@@ -276,7 +279,7 @@ class SamLink(context: Context, private val listener: LinkListener) {
                 retry("无线发现未启动")
                 return
             }
-            listener.status(if (options.transport == "ap") "请开启原车热点并在手机上选择 DiSam" else "请在手机的三星车联中选择 DiSam")
+            listener.status(if (options.transport == "ap") "请开启原车热点，等待手机弹窗" else "等待三星车联弹出连接提示")
             if (options.fallbackBle) post(800) {
                 if (!connected && id == broadcast) fallback.start(carId.copyOf(), DISCOVERY_MODEL, DISCOVERY_NAME)
             }
@@ -287,7 +290,11 @@ class SamLink(context: Context, private val listener: LinkListener) {
         }
 
         override fun onConnectingProgress(phoneId: String?, progress: Int) = post {
-            if (!connected && progress in 1..100) listener.status("正在连接手机 $progress%")
+            if (retryPending && progress > 0) return@post
+            trace.progress(progress, SystemClock.elapsedRealtime(), System.currentTimeMillis())
+            if (progress > 0) fallback.cancelPending()
+            if (progress >= 80) fallback.stop()
+            if (!connected && progress in 1..100) listener.status("${phaseLabel(progress)}  $progress%")
         }
 
         override fun onSelectWorkMode(id: String?, supported: UCarCommon.WorkMode?): UCarCommon.WorkMode =
@@ -297,6 +304,9 @@ class SamLink(context: Context, private val listener: LinkListener) {
         override fun onRethinkBluetoothConnect(rethink: Boolean) = Unit
 
         override fun onConnectStateChanged(id: String?, state: Int, param: Int) = post {
+            // The SDK can deliver a sink-stop and a disconnect for one failure.
+            trace.state(state, param, SystemClock.elapsedRealtime(), System.currentTimeMillis(), ChannelEvents::read)
+            listener.log("${stateLabel(state)}（$state/$param）")
             when (state) {
                 UCarConnectState.UCAR_DEVICE_CONNECTED, UCarConnectState.UCAR_DEVICE_CAST_CONNECTED -> {
                     if (signals.linkUp()) {
@@ -310,19 +320,19 @@ class SamLink(context: Context, private val listener: LinkListener) {
                 UCarConnectState.UCAR_DEVICE_DISCONNECT, UCarConnectState.UCAR_DEVICE_CAST_DISCONNECTED ->
                     if (param == UCarConnectState.DISCONNECT_BY_USER) {
                         fail("手机已断开，请点连接重新连接")
-                    } else retry("连接已断开（$param）")
-                UCarConnectState.UCAR_DEVICE_CONNECT_FAILED -> retry("连接失败（$param）")
+                    } else retry("${stateLabel(state)}（$param）", logged = true)
+                UCarConnectState.UCAR_DEVICE_CONNECT_FAILED -> retry("连接失败（$param）", logged = true)
                 UCarConnectState.UCAR_DEVICE_GO_TO_HOME -> pause()
                 UCarConnectState.UCAR_DEVICE_BACK_TO_FOREGROUND -> render()
             }
         }
 
-        private fun retry(reason: String) {
+        private fun retry(reason: String, logged: Boolean = false) {
             // WFD stop and link drop may both describe the same physical disconnect.
             if (retryPending) return
             retryPending = true
             clear()
-            listener.log(reason)
+            if (!logged) listener.log(reason)
             val delay = signals.nextRetryMs()
             if (delay == null) {
                 fail("$reason，请检查连接设置后重试")
@@ -333,6 +343,7 @@ class SamLink(context: Context, private val listener: LinkListener) {
             post(delay) {
                 if (id == broadcast && !connected) {
                     retryPending = false
+                    trace.retry()
                     if (usb) scanUsb() else advertise()
                 }
             }

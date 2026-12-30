@@ -253,7 +253,7 @@ internal class MainActivity : Activity(), LinkListener, TextureView.SurfaceTextu
 
     private fun begin(ssid: String, password: String) {
         if (running || isFinishing || isDestroyed) return
-        val (w, h) = requestSize(stage.width, stage.height, if (prefs.enabled(Option.LIMIT)) 1920 else 3840)
+        val (w, h) = projectionSize(stage.width, stage.height, prefs.enabled(Option.LIMIT), prefs.enabled(Option.HD720))
         val mic = prefs.enabled(Option.MIC) && granted(permission.RECORD_AUDIO)
         targetFps = fps()
         hud = prefs.enabled(Option.GUIDANCE)
@@ -303,6 +303,10 @@ internal class MainActivity : Activity(), LinkListener, TextureView.SurfaceTextu
         dialogs.report(buildString {
             val bits = if (android.os.Process.is64Bit()) "64" else "32"
             appendLine("DiSam ${BuildConfig.VERSION_NAME}   ·   Android ${Build.VERSION.RELEASE}   ·   $bits 位进程")
+            link.failureReport()?.let {
+                appendLine(it)
+                appendLine()
+            }
             CrashJournal.previous()?.let {
                 appendLine(it)
                 appendLine()

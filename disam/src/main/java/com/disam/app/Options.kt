@@ -18,6 +18,7 @@ internal enum class Option(val key: String, val title: String, val default: Bool
     LIMIT("limit", "长边限制为 1920 像素", true),
     GUIDANCE("guidance", "比亚迪仪表和抬头导航（实验性）"),
     MIC("mic", "连接时请求使用车机麦克风"),
+    HD720("hd720", "请求标准 720p，优先于长边限制（实验性）"),
     HEVC("hevc", "使用 H.265 解码（实验性）"),
     BEACON("beacon", "手机找不到车机时补充蓝牙广播（实验性）"),
 }
@@ -53,7 +54,7 @@ internal class Options(val host: Activity, val prefs: SharedPreferences) {
         group("导航", Option.GUIDANCE)
         list.item(host.label(hud, 14, MUTED))
         group("权限", Option.MIC)
-        group("高级", Option.HEVC, Option.BEACON)
+        group("高级", Option.HD720, Option.HEVC, Option.BEACON)
         AlertDialog.Builder(host).setTitle("DiSam 设置")
             .setView(ScrollView(host).apply { addView(list) })
             .setPositiveButton("保存") { _, _ ->

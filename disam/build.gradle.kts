@@ -43,8 +43,8 @@ android {
         applicationId = "com.disam.app"
         minSdk = 26
         targetSdk = 33
-        versionCode = 2
-        versionName = "0.1.1"
+        versionCode = 3
+        versionName = "0.1.2"
     }
     sourceSets.getByName("main") {
         java.srcDir(generated.map { it.dir("java") })

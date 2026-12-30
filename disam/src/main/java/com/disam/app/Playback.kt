@@ -96,6 +96,12 @@ internal fun fitVideo(w: Int, h: Int, sourceW: Int, sourceH: Int): Pair<Int, Int
     return (sourceW * scale).roundToInt().coerceAtLeast(1) to (sourceH * scale).roundToInt().coerceAtLeast(1)
 }
 
+/** Select the requested stream size. fitVideo fits the resulting stream to the actual display. */
+internal fun projectionSize(w: Int, h: Int, limit: Boolean, hd720: Boolean): Pair<Int, Int> {
+    if (!hd720) return requestSize(w, h, if (limit) 1920 else 3840)
+    return if (w >= h) 1280 to 720 else 720 to 1280
+}
+
 /** Scale only if needed, preserving aspect and even encoder dimensions. */
 internal fun requestSize(w: Int, h: Int, cap: Int): Pair<Int, Int> {
     val scale = minOf(1.0, cap.coerceIn(960, 3840).toDouble() / maxOf(w, h, 1))

@@ -25,4 +25,17 @@ class PlaybackTest {
         assertEquals(1920 to 1080, fitVideo(1920, 1200, 1280, 720))
         assertEquals(405 to 720, fitVideo(1280, 720, 1080, 1920))
     }
+    @Test fun defaultKeepsTheCarDisplayAndExistingLongEdgeLimits() {
+        assertFalse(Option.HD720.default)
+        assertEquals(1920 to 942, projectionSize(1920, 942, Option.LIMIT.default, Option.HD720.default))
+        assertEquals(1920 to 1080, projectionSize(2560, 1440, limit = true, hd720 = false))
+        assertEquals(2560 to 1440, projectionSize(2560, 1440, limit = false, hd720 = false))
+        assertEquals(2160 to 3840, projectionSize(2880, 5120, limit = false, hd720 = false))
+    }
+    @Test fun standard720pFollowsOrientationAndOverridesTheLongEdgeLimit() {
+        for (limit in listOf(false, true)) {
+            assertEquals(1280 to 720, projectionSize(1920, 942, limit, hd720 = true))
+            assertEquals(720 to 1280, projectionSize(942, 1920, limit, hd720 = true))
+        }
+    }
 }

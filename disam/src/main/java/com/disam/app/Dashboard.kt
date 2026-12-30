@@ -144,11 +144,11 @@ internal class Dashboard(
             else -> "连接三星手机"
         }
         info.text = when {
-            pin.isNotBlank() -> "请核对手机上的配对码，确认一致后在手机上同意连接。"
+            pin.isNotBlank() -> "在手机弹窗中点「连接」，按提示输入车机上的配对码。"
             cast -> "点按画面角落的 DiSam 回到这里，长按可切换上下位置。"
             mode == "usb" -> "用数据线接入车机 USB 数据口，在手机和车机上允许连接。"
-            mode == "ap" -> "打开车机热点和蓝牙，再从手机的「三星车联」中选择 DiSam。"
-            else -> "打开蓝牙和 Wi-Fi，在手机的「三星车联」中点「连接汽车」，选择 DiSam。"
+            mode == "ap" -> "打开车机热点和蓝牙。手机开启蓝牙和 Wi-Fi，等待连接弹窗。"
+            else -> "两端开启蓝牙和 Wi-Fi，在「三星车联」等连接弹窗。"
         }
         for ((key, button) in choices) {
             val selected = mode == key

@@ -10,7 +10,10 @@ import android.bluetooth.le.BluetoothLeAdvertiser
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.ParcelUuid
+import android.os.SystemClock
 import com.share.connect.ble.BleAdvertisementBuilder
 
 /**
@@ -20,13 +23,16 @@ import com.share.connect.ble.BleAdvertisementBuilder
  */
 internal class FallbackBle(context: Context, private val log: (String) -> Unit) {
     private val app = context.applicationContext
+    private val main = Handler(Looper.getMainLooper())
     private var current: Attempt? = null
     private var beforeRequest: Int? = null
+    private var pending: Runnable? = null
 
     /** Called immediately before the SDK is asked to advertise a new session. */
     fun prepare() {
         stop()
-        beforeRequest = sdkSerial()
+        beforeRequest = sdkSerial()?.takeIf { it == Int.MIN_VALUE || it in -128..127 }
+        if (beforeRequest == null) log("无法读取原有发现数据，已跳过补充蓝牙广播")
     }
 
     private fun sdkSerial(): Int? = try {
@@ -36,29 +42,56 @@ internal class FallbackBle(context: Context, private val log: (String) -> Unit) 
         null
     }
 
-    @SuppressLint("MissingPermission") // Checked below. A runtime revocation must not end the session.
     fun start(carId: ByteArray, modelId: String, name: String) {
-        // startAdvertise() may only have queued work. An old preferences entry
-        // alone is not evidence that the SDK has prepared a new advertisement.
+        // startAdvertise() queues work. Keep the original snapshot through all
+        // checks so a slow Wi-Fi service never makes an old SDK entry look new.
         val previousSerial = beforeRequest ?: return
         beforeRequest = null
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-            app.checkSelfPermission(Manifest.permission.BLUETOOTH_ADVERTISE) != PackageManager.PERMISSION_GRANTED
-        ) {
-            log("BLE fallback unavailable: missing advertising permission")
-            return
+        val id = carId.copyOf()
+        val deadline = SystemClock.uptimeMillis() + 4_000L
+        val check = object : Runnable {
+            override fun run() {
+                if (pending !== this) return
+                val now = SystemClock.uptimeMillis()
+                val serial = if (now <= deadline) sdkSerial() else null
+                if (serial != null && serial != previousSerial && serial in -128..127) {
+                    pending = null
+                    val bytes = discoveryPayload(id, modelId, serial, previousSerial)
+                    if (bytes == null || name.isBlank()) {
+                        log("发现数据无效，已跳过补充蓝牙广播")
+                    } else {
+                        advertise(bytes, name)
+                    }
+                    return
+                }
+                if (now < deadline && main.postAtTime(this, minOf(now + 500L, deadline))) return
+                pending = null
+                log("4 秒内未收到本轮发现数据，已跳过补充蓝牙广播")
+            }
         }
+        pending = check
+        check.run()
+    }
+
+    /** The phone has responded. Leave any advertising already in progress alone. */
+    fun cancelPending() {
+        beforeRequest = null
+        pending?.let { main.removeCallbacks(it) }
+        pending = null
+    }
+
+    @SuppressLint("MissingPermission") // Checked below. A runtime revocation must not end the session.
+    private fun advertise(bytes: ByteArray, name: String) {
         try {
-            // Building fresh advertising data through the SDK would advance its
-            // sequence. Only mirror the signed byte it saved for this session.
-            val bytes = discoveryPayload(carId, modelId, sdkSerial(), previousSerial)
-            if (bytes == null || name.isBlank()) {
-                log("BLE fallback skipped: incomplete SDK discovery data")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                app.checkSelfPermission(Manifest.permission.BLUETOOTH_ADVERTISE) != PackageManager.PERMISSION_GRANTED
+            ) {
+                log("未获蓝牙广播权限，已跳过补充蓝牙广播")
                 return
             }
             val advertiser = app.getSystemService(BluetoothManager::class.java)?.adapter?.bluetoothLeAdvertiser
             if (advertiser == null) {
-                log("BLE fallback unavailable")
+                log("车机蓝牙广播不可用，已跳过补充蓝牙广播")
                 return
             }
             val settings = AdvertiseSettings.Builder()
@@ -76,15 +109,15 @@ internal class FallbackBle(context: Context, private val log: (String) -> Unit) 
             advertiser.startAdvertising(settings, data, response, attempt)
         } catch (_: RuntimeException) {
             stop()
-            log("BLE fallback unavailable")
+            log("补充蓝牙广播启动异常")
         } catch (_: LinkageError) {
             stop()
-            log("BLE fallback unsupported")
+            log("车机不支持补充蓝牙广播")
         }
     }
 
     fun stop() {
-        beforeRequest = null
+        cancelPending()
         val previous = current ?: return
         current = null
         previous.cancel()
@@ -92,13 +125,13 @@ internal class FallbackBle(context: Context, private val log: (String) -> Unit) 
 
     private inner class Attempt(private val advertiser: BluetoothLeAdvertiser) : AdvertiseCallback() {
         override fun onStartSuccess(settingsInEffect: AdvertiseSettings) {
-            if (current === this) log("BLE fallback started") else cancel()
+            if (current === this) log("补充蓝牙广播已启动") else cancel()
         }
 
         override fun onStartFailure(errorCode: Int) {
             if (current !== this) return
             current = null
-            log("BLE fallback failed ($errorCode)")
+            log("补充蓝牙广播启动失败（错误码 $errorCode）")
         }
 
         @SuppressLint("MissingPermission")
@@ -106,9 +139,9 @@ internal class FallbackBle(context: Context, private val log: (String) -> Unit) 
             try {
                 advertiser.stopAdvertising(this)
             } catch (_: RuntimeException) {
-                log("BLE fallback stop unavailable")
+                log("停止补充蓝牙广播时发生异常")
             } catch (_: LinkageError) {
-                log("BLE fallback stop unsupported")
+                log("车机不支持停止补充蓝牙广播")
             }
         }
     }
